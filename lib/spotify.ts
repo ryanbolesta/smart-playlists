@@ -11,11 +11,74 @@ export const SPOTIFY_SCOPES = [
 
 type RuntimeValue = string | undefined;
 
+const SPOTIFY_REQUEST_TIMEOUT_MS = 15_000;
+const SPOTIFY_MAX_ATTEMPTS = 2;
+const SPOTIFY_MAX_RETRY_DELAY_MS = 10_000;
+
 export class SpotifyConfigurationError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "SpotifyConfigurationError";
   }
+}
+
+export class SpotifyApiError extends Error {
+  constructor(public readonly status: number, retryAfterMs?: number) {
+    super(
+      status === 429
+        ? `Spotify rate limit reached${retryAfterMs ? `; retry after ${Math.ceil(retryAfterMs / 1000)} seconds` : ""}.`
+        : `Spotify request failed (${status}).`,
+    );
+    this.name = "SpotifyApiError";
+  }
+}
+
+export async function spotifyApiFetch(url: string, accessToken: string, init?: RequestInit) {
+  for (let attempt = 0; attempt < SPOTIFY_MAX_ATTEMPTS; attempt += 1) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), SPOTIFY_REQUEST_TIMEOUT_MS);
+    const headers = new Headers(init?.headers);
+    headers.set("Authorization", `Bearer ${accessToken}`);
+
+    try {
+      const response = await fetch(url, { ...init, headers, signal: controller.signal });
+      if (response.ok) return response;
+
+      const retryable = response.status === 429 || response.status >= 500;
+      if (retryable && attempt < SPOTIFY_MAX_ATTEMPTS - 1) {
+        await wait(response.status === 429 ? getRetryDelay(response, attempt) : 1_000);
+        continue;
+      }
+
+      throw new SpotifyApiError(response.status, response.status === 429 ? getRetryDelay(response, attempt) : undefined);
+    } catch (error) {
+      if (error instanceof SpotifyApiError) throw error;
+      if (attempt < SPOTIFY_MAX_ATTEMPTS - 1) {
+        await wait(1_000);
+        continue;
+      }
+      if (error instanceof DOMException && error.name === "AbortError") {
+        throw new Error("Spotify request timed out. Try again later.");
+      }
+      throw error instanceof Error ? error : new Error("Spotify request failed.");
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  throw new Error("Spotify request failed.");
+}
+
+function getRetryDelay(response: Response, attempt: number) {
+  const retryAfter = Number(response.headers.get("Retry-After"));
+  if (Number.isFinite(retryAfter) && retryAfter >= 0) {
+    return Math.min(Math.max(retryAfter * 1_000, 250), SPOTIFY_MAX_RETRY_DELAY_MS);
+  }
+  return Math.min(1_000 * 2 ** attempt, SPOTIFY_MAX_RETRY_DELAY_MS);
+}
+
+function wait(milliseconds: number) {
+  return new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
 }
 
 export function getSpotifyConfig(request: Request) {

@@ -13,7 +13,8 @@ export async function POST(request: Request) {
   if (rpc.method === "tools/call") {
     if (rpc.params?.name !== "sync_recently_liked_playlists" && rpc.params?.name !== "sync_managed_playlists") return Response.json(jsonRpcError(id, -32601, "Unknown tool."), { status: 404 });
     try {
-      const [recentlyLiked, lostAndFound] = await Promise.all([syncScheduledRecentlyLiked(request), syncScheduledLostAndFound(request)]);
+      const recentlyLiked = await syncScheduledRecentlyLiked(request);
+      const lostAndFound = await syncScheduledLostAndFound(request);
       const failed = recentlyLiked.failed + lostAndFound.failed;
       const alerted = recentlyLiked.alerted + lostAndFound.alerted;
       const suppressed = failed - alerted;

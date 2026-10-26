@@ -1,7 +1,7 @@
 import { and, eq, isNull, lt, or } from "drizzle-orm";
 import { getDb } from "../db";
 import { managedPlaylists, playlistPreferences, spotifyConnections } from "../db/schema";
-import { decryptSpotifyToken, encryptSpotifyToken, getSpotifyConfig, refreshSpotifyAccessToken } from "./spotify";
+import { decryptSpotifyToken, encryptSpotifyToken, getSpotifyConfig, refreshSpotifyAccessToken, spotifyApiFetch } from "./spotify";
 import recentlyLikedCover from "../assets/recently-liked-cover.jpg?inline";
 
 const PRESET_ID = "recently-added";
@@ -35,7 +35,7 @@ export async function syncRecentlyLikedForUser(userId: string, request: Request)
     const uris = await getRecentlyLikedUris(accessToken);
     let created = false;
     if (!playlist) {
-      const createResponse = await spotifyFetch("https://api.spotify.com/v1/me/playlists", accessToken, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: PLAYLIST_NAME, description: PLAYLIST_DESCRIPTION, public: false, collaborative: false }) });
+      const createResponse = await spotifyApiFetch("https://api.spotify.com/v1/me/playlists", accessToken, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: PLAYLIST_NAME, description: PLAYLIST_DESCRIPTION, public: false, collaborative: false }) });
       const createdPlaylist = (await createResponse.json()) as CreatedPlaylist;
       if (!createdPlaylist.id) throw new Error("Spotify did not return the new playlist.");
       await uploadPlaylistCover(createdPlaylist.id, accessToken);
@@ -87,7 +87,7 @@ async function getRecentlyLikedUris(accessToken: string) {
   const uris: string[] = [];
   let offset = 0;
   while (true) {
-    const response = await spotifyFetch(`https://api.spotify.com/v1/me/tracks?limit=${SPOTIFY_PAGE_SIZE}&offset=${offset}`, accessToken);
+    const response = await spotifyApiFetch(`https://api.spotify.com/v1/me/tracks?limit=${SPOTIFY_PAGE_SIZE}&offset=${offset}`, accessToken);
     const page = (await response.json()) as SavedTracksResponse;
     const items = page.items ?? [];
     const hasOlderTrack = items.some((item) => { const addedAt = Date.parse(item.added_at ?? ""); return Number.isFinite(addedAt) && addedAt < cutoff; });
@@ -99,8 +99,8 @@ async function getRecentlyLikedUris(accessToken: string) {
 
 async function replacePlaylistItems(playlistId: string, uris: string[], accessToken: string) {
   const [firstBatch, ...remainingBatches] = chunk(uris, SPOTIFY_PLAYLIST_BATCH_SIZE);
-  await spotifyFetch(`https://api.spotify.com/v1/playlists/${playlistId}/items`, accessToken, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uris: firstBatch ?? [] }) });
-  for (const batch of remainingBatches) await spotifyFetch(`https://api.spotify.com/v1/playlists/${playlistId}/items`, accessToken, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uris: batch }) });
+  await spotifyApiFetch(`https://api.spotify.com/v1/playlists/${playlistId}/items`, accessToken, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uris: firstBatch ?? [] }) });
+  for (const batch of remainingBatches) await spotifyApiFetch(`https://api.spotify.com/v1/playlists/${playlistId}/items`, accessToken, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uris: batch }) });
 }
 
 function chunk<T>(items: T[], size: number) { const batches: T[][] = []; for (let index = 0; index < items.length; index += size) batches.push(items.slice(index, index + size)); return batches; }
@@ -108,7 +108,7 @@ function chunk<T>(items: T[], size: number) { const batches: T[][] = []; for (le
 async function uploadPlaylistCover(playlistId: string, accessToken: string) {
   const coverData = recentlyLikedCover.split(",", 2)[1];
   if (!coverData) throw new Error("The Recently Liked cover image is unavailable.");
-  await spotifyFetch(`https://api.spotify.com/v1/playlists/${playlistId}/images`, accessToken, { method: "PUT", headers: { "Content-Type": "image/jpeg" }, body: coverData });
+  await spotifyApiFetch(`https://api.spotify.com/v1/playlists/${playlistId}/images`, accessToken, { method: "PUT", headers: { "Content-Type": "image/jpeg" }, body: coverData });
 }
 
 async function getAccessToken(connection: typeof spotifyConnections.$inferSelect, request: Request) {
@@ -119,13 +119,6 @@ async function getAccessToken(connection: typeof spotifyConnections.$inferSelect
   const now = new Date().toISOString();
   await getDb().update(spotifyConnections).set({ accessTokenCiphertext: await encryptSpotifyToken(refreshed.access_token!), refreshTokenCiphertext: await encryptSpotifyToken(refreshed.refresh_token ?? refreshToken), tokenExpiresAt: new Date(Date.now() + refreshed.expires_in! * 1000).toISOString(), updatedAt: now }).where(eq(spotifyConnections.userId, connection.userId));
   return refreshed.access_token!;
-}
-
-async function spotifyFetch(url: string, accessToken: string, init?: RequestInit) {
-  const headers = new Headers(init?.headers); headers.set("Authorization", `Bearer ${accessToken}`);
-  const response = await fetch(url, { ...init, headers });
-  if (!response.ok) throw new Error(`Spotify request failed (${response.status}).`);
-  return response;
 }
 
 function includesRecentlyLiked(value: string | undefined) { if (!value) return false; try { const selected = JSON.parse(value); return Array.isArray(selected) && selected.includes(PRESET_ID); } catch { return false; } }
