@@ -25,6 +25,7 @@ export async function POST(request: Request) {
   try {
     const connection = await getDb().query.spotifyConnections.findFirst({ where: eq(spotifyConnections.userId, user.userId) });
     if (!connection || !connection.scopes.split(/\s+/).includes("playlist-modify-private")) return json({ error: "Connect Spotify to create a private playlist.", code: "connect_spotify" }, 409);
+    if (parsed.data.source !== "catalog" && !connection.scopes.split(/\s+/).includes("user-library-read")) return json({ error: "Reconnect Spotify to allow checking your Liked Songs.", code: "connect_spotify" }, 409);
     let token: string;
     try { token = await getSpotifyAccessToken(connection, request); }
     catch { return json({ error: "Reconnect Spotify to refresh your connection.", code: "connect_spotify" }, 409); }

@@ -22,7 +22,7 @@ export function evaluatePlaylistInterpretation(expected, output) {
         mismatches.push(`${field} do not match the requested values.`);
       }
     }
-    for (const field of ["releaseYears", "limit"]) {
+    for (const field of ["releaseYears", "limit", "source"]) {
       if (expected[field] !== undefined && !isDeepStrictEqual(result.rule[field], expected[field])) {
         mismatches.push(`${field} does not match the request.`);
       }

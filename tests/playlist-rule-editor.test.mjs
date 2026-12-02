@@ -6,6 +6,10 @@ const rule = { version: 1, name: "90s Country", source: "catalog", artists: [], 
 const editor = ruleToEditor(rule);
 
 describe("editable rule review", () => {
+  for (const source of ["liked", "new", "mixed"]) it(`preserves selected source ${source}`, () => {
+    assert.equal(validateRuleEditor({ ...editor, source }).data.source, source);
+  });
+  it("rejects unknown source values", () => assert.equal(validateRuleEditor({ ...editor, source: "history" }).success, false));
   it("preserves the generated rule through an unchanged review", () => {
     assert.deepEqual(validateRuleEditor(editor).data, rule);
   });

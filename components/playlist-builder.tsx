@@ -73,7 +73,7 @@ export function PlaylistBuilder() {
       if (!parsed.success) throw new Error("The draft could not be validated. Please try again.");
       if (controller.signal.aborted) return;
       setInterpretation(parsed.data.result);
-      if (parsed.data.result.status === "ready") setEditor(ruleToEditor(parsed.data.result.rule));
+      if (parsed.data.result.status === "ready") setEditor(ruleToEditor({ ...parsed.data.result.rule, source: parsed.data.result.rule.source === "catalog" ? "mixed" : parsed.data.result.rule.source }));
       window.requestAnimationFrame(() => reviewHeading.current?.focus());
     } catch (caught) {
       if (activeRequest.current !== controller) return;
@@ -149,7 +149,11 @@ export function PlaylistBuilder() {
     {interpretation && <div className="mt-6 border-t border-[#a7b695] pt-5" aria-live="polite">
       <h3 ref={reviewHeading} tabIndex={-1} className="text-lg font-semibold outline-none">{interpretation.status === "ready" ? "Review your rules" : interpretation.status === "needs_clarification" ? "One detail to clarify" : "Try a different description"}</h3>
       {interpretation.status !== "ready" ? <p className="mt-2 text-base leading-6 text-[#465b40]">{interpretation.status === "needs_clarification" ? interpretation.question : interpretation.reason} Update your description above, then review it again.</p> : editor && <form onSubmit={confirm} className="mt-4" aria-busy={creating}><fieldset disabled={creating || !!created || creationBlocked}>
-        <p className="mb-4 text-sm text-[#536853]">Source: Spotify catalog. Artists and genres match any name within each field; different fields combine.</p>
+        <fieldset className="mb-5"><legend className="text-base font-semibold">Song source</legend>
+          <div className="mt-2 grid gap-2">{([["liked", "Songs from my Liked Songs only"], ["new", "New songs only"], ["mixed", "A mix of both"]] as const).map(([value, label]) => <label key={value} className="flex items-center gap-3 rounded-md border border-[#9eb08f] bg-white/75 px-3 py-3 text-base"><input type="radio" name="song-source" value={value} checked={editor.source === value} onChange={() => edit("source", value)} className="h-4 w-4 accent-[#518329]" />{label}</label>)}</div>
+          <p className="mt-2 text-sm leading-5 text-[#536853]">“New” means not in your Liked Songs, not necessarily unheard. A mix aims for half of each, filling from either if needed.</p>
+        </fieldset>
+        <p className="mb-4 text-sm text-[#536853]">Artists and genres match any name within each field; different fields combine.</p>
         <label className="block text-base font-semibold">Playlist name<input className={inputClass} value={editor.name} maxLength={100} onChange={(event) => edit("name", event.target.value)} required /></label>
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
           <label className="block text-base font-semibold">Artists <span className="font-normal text-[#536853]">(one per line)</span><textarea className={inputClass} rows={3} value={editor.artists} onChange={(event) => edit("artists", event.target.value)} /></label>

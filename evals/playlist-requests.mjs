@@ -4,6 +4,9 @@
  * The runner checks rule fields and outcomes, never explanation wording.
  */
 export const playlistRequestCases = [
+  { id: "liked-source", prompt: "Make a playlist of my liked songs by Radiohead.", expected: { status: "ready", source: "liked", artists: ["Radiohead"], genres: [], releaseYears: null, limit: 30 } },
+  { id: "new-source", prompt: "Give me 20 country songs from the 90s that are not in my Liked Songs.", expected: { status: "ready", source: "new", artists: [], genres: ["country"], releaseYears: { from: 1990, to: 1999 }, limit: 20 } },
+  { id: "mixed-source", prompt: "Mix liked songs and songs I have not liked, all by Radiohead, 30 tracks.", expected: { status: "ready", source: "mixed", artists: ["Radiohead"], genres: [], releaseYears: null, limit: 30 } },
   {
     id: "single-artist",
     prompt: "Give me songs by Radiohead.",

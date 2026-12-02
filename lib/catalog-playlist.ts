@@ -9,6 +9,7 @@ const trackSchema = z.object({
   is_local: z.boolean().optional(),
   is_playable: z.boolean().optional(),
   restrictions: z.object({ reason: z.string().optional() }).optional(),
+  linked_from: z.object({ uri: z.string() }).optional(),
 });
 
 export class CatalogPlaylistError extends Error {
@@ -40,8 +41,8 @@ export function catalogQueries(input: unknown) {
   ].filter(Boolean).join(" ")));
 }
 
-/** Bounded round-robin search. No model, library, history, or sync dependencies. */
-export async function findCatalogTracks(input: unknown, request: SpotifyRequest) {
+/** Bounded round-robin search. Filtering happens before the limit is applied. */
+export async function findCatalogTracks(input: unknown, request: SpotifyRequest, accept: (track: z.infer<typeof trackSchema>) => boolean = () => true) {
   const rule = playlistRuleSchema.parse(input);
   const searches = catalogQueries(rule).map((q) => ({ q, offset: 0, done: false }));
   const uris = new Set<string>();
@@ -65,6 +66,7 @@ export async function findCatalogTracks(input: unknown, request: SpotifyRequest)
         if (rule.artists.length && !track.artists.some((artist) => rule.artists.some((name) => name.toLocaleLowerCase() === artist.name.toLocaleLowerCase()))) continue;
         const year = Number(track.album.release_date.slice(0, 4));
         if (rule.releaseYears && (!Number.isInteger(year) || year < rule.releaseYears.from || year > rule.releaseYears.to)) continue;
+        if (!accept(track)) continue;
         uris.add(track.uri);
         if (uris.size >= rule.limit) break;
       }
@@ -73,9 +75,64 @@ export async function findCatalogTracks(input: unknown, request: SpotifyRequest)
   return [...uris];
 }
 
+/** Read the complete library or fail closed: a partial library cannot safely exclude liked songs. */
+async function readLikedTracks(request: SpotifyRequest) {
+  const tracks: z.infer<typeof trackSchema>[] = [];
+  const liked = new Set<string>();
+  const deadline = Date.now() + 45_000;
+  for (let offset = 0; offset < 50_000; offset += 50) {
+    if (Date.now() >= deadline) break;
+    const response = await request(`/me/tracks?limit=50&offset=${offset}`);
+    const page = z.object({ items: z.array(z.object({ track: z.unknown() })), next: z.string().nullable() }).parse(await response.json());
+    for (const item of page.items) {
+      // Keep identity even when a saved track lacks metadata needed for matching.
+      const identity = z.object({ uri: z.string(), linked_from: z.object({ uri: z.string() }).optional() }).safeParse(item.track);
+      if (identity.success) {
+        liked.add(identity.data.uri);
+        if (identity.data.linked_from) liked.add(identity.data.linked_from.uri);
+      }
+      const parsed = trackSchema.safeParse(item.track);
+      if (parsed.success) tracks.push(parsed.data);
+    }
+    if (page.next === null) return { tracks, liked };
+    if (page.items.length === 0) break;
+  }
+  throw new CatalogPlaylistError("library_incomplete", "Your full Liked Songs library could not be checked in time. No playlist was created. Please try again later.");
+}
+
+export function mixTrackSources(liked: string[], fresh: string[], limit: number) {
+  const selected = [...liked.slice(0, Math.ceil(limit / 2)), ...fresh.slice(0, Math.floor(limit / 2))];
+  return [...new Set([...selected, ...liked, ...fresh])].slice(0, limit);
+}
+
+export async function findPlaylistTracks(input: unknown, request: SpotifyRequest) {
+  const rule = playlistRuleSchema.parse(input);
+  if (rule.source === "catalog") return findCatalogTracks(rule, request);
+  const library = await readLikedTracks(request);
+  const isLiked = (track: z.infer<typeof trackSchema>) => library.liked.has(track.uri) || !!(track.linked_from && library.liked.has(track.linked_from.uri));
+  let liked: string[] = [];
+  if (rule.source !== "new") {
+    if (rule.genres.length) {
+      // Spotify does not expose track genres. Use its genre search classification,
+      // intersecting candidates with library identities before applying the limit.
+      liked = await findCatalogTracks(rule, request, isLiked);
+    } else {
+      liked = [...new Set(library.tracks.filter((track) => {
+        if (track.is_local || track.is_playable === false || track.restrictions?.reason) return false;
+        if (rule.artists.length && !track.artists.some((artist) => rule.artists.some((name) => name.toLowerCase() === artist.name.toLowerCase()))) return false;
+        const year = Number(track.album.release_date.slice(0, 4));
+        return !rule.releaseYears || (Number.isInteger(year) && year >= rule.releaseYears.from && year <= rule.releaseYears.to);
+      }).map((track) => track.uri))].slice(0, rule.limit);
+    }
+  }
+  if (rule.source === "liked") return liked;
+  const fresh = await findCatalogTracks(rule, request, (track) => !isLiked(track));
+  return rule.source === "new" ? fresh : mixTrackSources(liked, fresh, rule.limit);
+}
+
 export async function createCatalogPlaylist(input: unknown, request: SpotifyRequest) {
   const rule = playlistRuleSchema.parse(input);
-  const uris = await findCatalogTracks(rule, request);
+  const uris = await findPlaylistTracks(rule, request);
   if (!uris.length) throw new CatalogPlaylistError("no_matches", "No matching tracks were found. Try broader artists, genres, or years. No playlist was created.");
   let id: string;
   try {

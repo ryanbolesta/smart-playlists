@@ -19,7 +19,7 @@ function createRuleShape(textSchema: z.ZodString) {
   return z.object({
     version: z.literal(1),
     name: textSchema,
-    source: z.literal("catalog"),
+    source: z.enum(["catalog", "liked", "new", "mixed"]),
     artists: z.array(textSchema).max(MAX_PLAYLIST_FILTER_VALUES),
     genres: z.array(textSchema).max(MAX_PLAYLIST_FILTER_VALUES),
     releaseYears: z.object({

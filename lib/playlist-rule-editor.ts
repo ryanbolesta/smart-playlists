@@ -1,6 +1,7 @@
 import { playlistRuleSchema, type PlaylistRule } from "./playlist-rules.ts";
 
 export type PlaylistRuleEditor = {
+  source: PlaylistRule["source"];
   name: string;
   artists: string;
   genres: string;
@@ -11,6 +12,7 @@ export type PlaylistRuleEditor = {
 
 export function ruleToEditor(rule: PlaylistRule): PlaylistRuleEditor {
   return {
+    source: rule.source,
     name: rule.name,
     artists: rule.artists.join("\n"),
     genres: rule.genres.join("\n"),
@@ -32,7 +34,7 @@ function lines(value: string) {
 export function validateRuleEditor(editor: PlaylistRuleEditor) {
   return playlistRuleSchema.safeParse({
     version: 1,
-    source: "catalog",
+    source: editor.source,
     name: editor.name,
     artists: lines(editor.artists),
     genres: lines(editor.genres),
