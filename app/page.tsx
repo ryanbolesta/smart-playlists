@@ -2,6 +2,7 @@
 
 import { Check, ChevronRight, Disc3, LoaderCircle, Plus, RefreshCw, Sparkles, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { PlaylistBuilder } from "../components/playlist-builder";
 
 const playlists = [
   { id: "recently-added", title: "Recently Liked", description: "Songs you liked in the last 30 days, kept in the order you found them.", icon: Plus },
@@ -127,12 +128,14 @@ export default function Home() {
             <p className="mx-auto mt-6 max-w-md text-pretty text-lg leading-8 text-[#d4e4d2]">Connect Spotify once, then pick the small set of playlists you actually want to keep current.</p>
             <button className="mt-9 inline-flex items-center gap-2 rounded-full border border-[#4e8e20] bg-[linear-gradient(color-mix(in_srgb,#a9e96a_28%,white)_0%,#83c940_46%,color-mix(in_srgb,#83c940_70%,#315e14)_100%)] px-5 py-3.5 text-sm font-semibold text-white shadow-[inset_0_1px_rgba(255,255,255,.9),0_2px_5px_rgba(0,0,0,.35)] transition hover:brightness-110 focus:outline-none focus:ring-2 focus:ring-[#d9ff93] focus:ring-offset-2 focus:ring-offset-[#102012]" onClick={() => setIsConnectOpen(true)}>Connect Spotify <ChevronRight size={17} /></button>
             <p className="mt-5 text-sm text-[#b3cbb0]">We only ask for the access needed to read your library and manage these playlists.</p>
+            <a href="/builder" className="mt-6 inline-block text-base font-semibold text-[#dcffab] underline underline-offset-4">Try the discovery playlist builder</a>
           </div>
         ) : (
           <div className="mx-auto w-full max-w-2xl">
             <div className="flex items-center gap-4"><span className="rounded-full border border-[#d8ff9a]/60 bg-[linear-gradient(rgba(166,226,100,.27),rgba(57,126,31,.3))] px-3 py-1.5 text-xs font-semibold uppercase tracking-[.08em] text-[#edffcf] shadow-[inset_0_1px_rgba(255,255,255,.22)]">{screen === "setup" ? "Step 2 of 2" : "Your playlist selection"}</span></div>
             <h1 className="mt-7 text-balance text-4xl font-semibold tracking-[-.055em] text-white sm:text-5xl">{screen === "setup" ? "Which playlists should stay current?" : "Your playlists"}</h1>
-            <p className="mt-4 max-w-xl text-lg leading-8 text-[#d4e4d2]">{screen === "setup" ? "Start small. You can add or remove these any time." : "Recently Liked stays in sync automatically. The rest are saved for later."}</p>
+            <p className="mt-4 max-w-xl text-lg leading-8 text-[#d4e4d2]">{screen === "setup" ? "Start small. You can add or remove these any time." : "Discover something new, or keep your favorites in sync with the presets below."}</p>
+            {screen === "ready" && <div className="mt-8"><PlaylistBuilder /></div>}
             <div className="mt-9 space-y-3">
               {(screen === "setup" ? playlists : selectedPlaylists).map((playlist) => <div key={playlist.id}><PlaylistOption playlist={playlist} selected={selectedIds.includes(playlist.id)} selectable={screen === "setup"} onClick={() => togglePlaylist(playlist.id)} />{screen === "ready" && playlist.id === "recently-added" && <RecentlyAddedSyncCard sync={recentlyAddedSync} isSyncing={isSyncing} error={syncError} onSync={syncRecentlyAdded} />}{screen === "ready" && playlist.id === "lost-and-found" && <LostAndFoundSyncCard sync={lostAndFoundSync} isSyncing={isSyncingLostAndFound} error={lostAndFoundSyncError} onSync={syncLostAndFound} />}</div>)}
             </div>

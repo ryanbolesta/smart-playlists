@@ -9,6 +9,8 @@ The current presets are:
 
 The interface and playlist concepts are intended to stay provider-neutral. Spotify is the first integration; the sync engine currently uses Spotify-specific saved-track and listening-history data.
 
+An on-demand natural-language catalog playlist builder is available at `/builder` and above the presets on the connected dashboard. Describe a playlist, review and edit its rules, then explicitly create a private Spotify playlist. These playlists are created once, independently of the automatically synchronized presets.
+
 ## Current status
 
 The private preview is live at [smart-playlists.ryanbolesta.chatgpt.site](https://smart-playlists.ryanbolesta.chatgpt.site). It currently includes:
@@ -36,11 +38,67 @@ npm run dev
 
 Then open [http://localhost:5173](http://localhost:5173).
 
+To try the discovery builder directly, open [http://localhost:5173/builder](http://localhost:5173/builder). Sign in if prompted, describe a playlist, then edit the generated rules and click **Create playlist in Spotify**. Local creation requires Spotify credentials and an encryption key, plus a Spotify connection in the local database; the hosted connection is not copied locally. Refreshing or leaving the page discards the draft. After an uncertain creation error, check Spotify before starting again.
+
 Build the production Worker with:
 
 ```bash
 npm run build
 ```
+
+### Test the catalog builder offline
+
+With Node.js 22.13.0 or newer, run:
+
+```bash
+npm test
+```
+
+The tests use Node's built-in test runner and TypeScript stripping. They run locally without API credentials or network access. Interpreter tests exercise the real OpenAI SDK using mocked HTTP responses; they do not evaluate the accuracy of a live model.
+
+## Catalog builder rule contract
+
+The first version supports artist names, genre names, inclusive release-year ranges (including single years and decades), and a track limit of 1–100. The interpreter is instructed to supply a default of 30 tracks when the user does not specify a limit. Multiple artists or genres mean **any** of the values in that list; different filter categories combine with **and**. At least one artist, genre, or year range is required.
+
+`lib/playlist-rules.ts` defines the shared Zod schemas and inferred TypeScript types. Unknown fields are rejected, and validation checks that the start year does not exceed the end year. Creation must use `playlistRuleSchema` to validate the confirmed rules again, even if the model's original draft was valid.
+
+Interpretation has three outcomes: `ready` with a rule draft, `needs_clarification` with a question, or `unsupported` with a reason. Only `ready` can carry rules. `playlistInterpretationOutputSchema` describes the model-facing JSON shape without transformations; `playlistInterpretationSchema` additionally normalizes whitespace and checks business rules. Neither schema can determine whether a draft faithfully reflects the user's request; the live evaluation cases check that separately.
+
+Exact play counts, lifetime “never listened” conditions, mood/similarity, audio-feature filters, and automatic synchronization are outside this version. They must be surfaced as unsupported criteria or clarification requests, without silently dropping the user's conditions.
+
+`evals/playlist-requests.mjs` contains 13 synthetic natural-language cases and semantic expectations. The scorer compares rule fields, outcomes, and unsupported-criterion codes, ignoring playlist titles, explanation wording, and artist/genre list order. Cases include ambiguous descriptions, unsupported criteria, and attempts to override the interpreter's instructions. Offline tests also cover malformed model responses, refusals, incomplete generation, network failures, and sanitized API errors.
+
+### Catalog creation
+
+`POST /api/playlist-builder/create` requires sign-in, a same-origin request, a connected Spotify account with `playlist-modify-private`, and a valid rule object. It retrieves that user's encrypted token server-side and refreshes it when needed. It never calls OpenAI, queries listening history, or registers a preset sync job.
+
+`lib/catalog-playlist.ts` compiles field-filter queries, scans pages of ten tracks round-robin across artist/genre combinations, validates artist names and album release years, removes duplicate track URIs and unavailable/local tracks, and stops at the requested limit or 50 search calls. Search also has a 30-second deadline checked before each request (a running request may take another 15 seconds). This is a bounded selection in Spotify search order, not an exhaustive or randomized catalog sample. Genre classification comes from Spotify search; reissues can have a newer album release year. Filter names containing quotes, backslashes, colons, or control characters are rejected instead of being interpreted as query syntax.
+
+After finding at least one track, the server creates one private playlist and adds up to 100 tracks in one request. No empty playlist is intentionally created. Writes are never automatically retried. An uncertain write blocks another submission in the current component and reports an existing playlist link when known. There is no durable idempotency ledger yet: refreshing or submitting from another tab can create another playlist. Check Spotify after an uncertain result before trying again.
+
+### OpenAI configuration and live evaluation
+
+Configure `OPENAI_API_KEY` through the OpenAI Developers API-key setup workflow. Keep the key server-side in Sites runtime secrets; for local development it may be provided in your command environment or ignored `.env.local` file. Never use a `NEXT_PUBLIC_` variable for this key, commit it, or put it in the browser. `.env.example` contains names only.
+
+`OPENAI_MODEL` is optional and defaults to `gpt-6-luna`. An override must support the Responses API with strict Structured Outputs. The interpreter uses the official `openai` SDK, a 20-second request timeout, a 2,048-output-token budget, and no automatic retries. It sends only the supplied user description, fixed interpretation instructions, and the rule schema. Response storage is disabled with `store: false`, and the app does not log raw prompts/provider responses. The interpreter has no Spotify or database access.
+
+To evaluate the configured model, run:
+
+```bash
+npm run eval:playlists
+```
+
+This explicitly makes OpenAI API requests for the synthetic cases; normal API billing applies. It does not contact Spotify or use personal music data. It reads `.env.local` when present and exits with a failure status if any case fails. It stops early on missing/invalid credentials, API limits, or exhausted quota. In the December 2, 2026 check, all 13 cases passed with `gpt-6-luna`: 12 in the initial run, with the final case passing on a targeted retry after an API limit. This is a small regression suite, not a guarantee of model correctness or prompt-injection resistance.
+
+### Interpretation endpoint
+
+`POST /api/playlist-builder/interpret` uses the app's existing sign-in identity and accepts only:
+
+```json
+{ "prompt": "Give me 30 country songs from the 90s." }
+```
+
+It returns an object with a `result` containing one of the three interpretation outcomes. Invalid input returns 400; missing sign-in returns 401. Configuration, refusal, timeout, capacity, exhausted quota, and malformed-response errors have sanitized messages and machine-readable codes. Exhausted quota is distinguished from temporary rate limiting so clients do not encourage futile retries. Responses are marked `Cache-Control: no-store`. The endpoint produces rule drafts only; it does not create playlists or alter preset synchronization.
 
 ## Spotify configuration
 
@@ -69,6 +127,15 @@ The OAuth flow requests only the permissions required for this first release: re
 app/page.tsx                 Dashboard UI
 app/api/spotify/             OAuth start and callback endpoints
 lib/spotify.ts               OAuth configuration and token encryption
+lib/playlist-rules.ts        Catalog rule types and runtime validation
+lib/playlist-interpreter.ts  OpenAI interpretation and safe error handling
+lib/playlist-rule-editor.ts  Draft-to-form conversion and edit validation
+components/playlist-builder.tsx Description, clarification, and editable rule review
+app/builder/page.tsx         Standalone discovery builder
+app/api/playlist-builder/    Authenticated rule interpretation endpoint
+tests/                      Offline validation, interpreter, and scorer tests
+evals/playlist-requests.mjs   Natural-language interpreter evaluation cases
+evals/run-playlist-evals.mjs  Opt-in live model evaluation runner
 db/schema.ts                 D1 table definitions
 drizzle/                     Generated SQLite migrations
 .openai/hosting.json         Site identity and D1 binding

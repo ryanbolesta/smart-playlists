@@ -1,7 +1,8 @@
 import { and, eq, isNull, lt, or } from "drizzle-orm";
 import { getDb } from "../db";
 import { managedPlaylists, playlistPreferences, spotifyConnections } from "../db/schema";
-import { decryptSpotifyToken, encryptSpotifyToken, getSpotifyConfig, refreshSpotifyAccessToken, spotifyApiFetch } from "./spotify";
+import { spotifyApiFetch } from "./spotify";
+import { getSpotifyAccessToken as getAccessToken } from "./spotify-access-token";
 import recentlyLikedCover from "../assets/recently-liked-cover.jpg?inline";
 
 const PRESET_ID = "recently-added";
@@ -111,15 +112,6 @@ async function uploadPlaylistCover(playlistId: string, accessToken: string) {
   await spotifyApiFetch(`https://api.spotify.com/v1/playlists/${playlistId}/images`, accessToken, { method: "PUT", headers: { "Content-Type": "image/jpeg" }, body: coverData });
 }
 
-async function getAccessToken(connection: typeof spotifyConnections.$inferSelect, request: Request) {
-  const expiresAt = Date.parse(connection.tokenExpiresAt);
-  if (Number.isFinite(expiresAt) && expiresAt > Date.now() + 60_000) return decryptSpotifyToken(connection.accessTokenCiphertext);
-  const refreshToken = await decryptSpotifyToken(connection.refreshTokenCiphertext);
-  const refreshed = await refreshSpotifyAccessToken(refreshToken, getSpotifyConfig(request));
-  const now = new Date().toISOString();
-  await getDb().update(spotifyConnections).set({ accessTokenCiphertext: await encryptSpotifyToken(refreshed.access_token!), refreshTokenCiphertext: await encryptSpotifyToken(refreshed.refresh_token ?? refreshToken), tokenExpiresAt: new Date(Date.now() + refreshed.expires_in! * 1000).toISOString(), updatedAt: now }).where(eq(spotifyConnections.userId, connection.userId));
-  return refreshed.access_token!;
-}
 
 function includesRecentlyLiked(value: string | undefined) { if (!value) return false; try { const selected = JSON.parse(value); return Array.isArray(selected) && selected.includes(PRESET_ID); } catch { return false; } }
 export class SyncInputError extends Error {}

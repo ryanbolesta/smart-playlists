@@ -1,7 +1,8 @@
 import { and, eq, isNull, lt, or } from "drizzle-orm";
 import { getDb } from "../db";
 import { managedPlaylists, playlistPreferences, spotifyConnections } from "../db/schema";
-import { decryptSpotifyToken, encryptSpotifyToken, getSpotifyConfig, refreshSpotifyAccessToken, spotifyApiFetch } from "./spotify";
+import { spotifyApiFetch } from "./spotify";
+import { getSpotifyAccessToken as getAccessToken } from "./spotify-access-token";
 import recentlyLikedCover from "../assets/recently-liked-cover.jpg?inline";
 
 const PRESET_ID = "lost-and-found";
@@ -128,7 +129,7 @@ function selectDiverseTracks(candidates: Array<{ track: Track; addedAt: string }
   const scores = new Map(ranked.map((item) => [item.track.id, item.score]));
   const sorted = [...candidates].sort((a, b) => (scores.get(b.track.id) ?? 0) - (scores.get(a.track.id) ?? 0));
   const artists = new Map<string, number>();
-  const albums = new Set<string>();
+  const albums = new Set<string | undefined>();
   const selected: Array<{ track: Track; addedAt: string }> = [];
   for (const candidate of sorted) {
     const artistIds = (candidate.track.artists ?? []).map((artist) => artist.id ?? artist.name ?? "unknown");
@@ -161,15 +162,6 @@ async function acquireLease(userId: string) {
   return result.meta.changes > 0;
 }
 
-async function getAccessToken(connection: typeof spotifyConnections.$inferSelect, request: Request) {
-  const expiresAt = Date.parse(connection.tokenExpiresAt);
-  if (Number.isFinite(expiresAt) && expiresAt > Date.now() + 60_000) return decryptSpotifyToken(connection.accessTokenCiphertext);
-  const refreshToken = await decryptSpotifyToken(connection.refreshTokenCiphertext);
-  const refreshed = await refreshSpotifyAccessToken(refreshToken, getSpotifyConfig(request));
-  const now = new Date().toISOString();
-  await getDb().update(spotifyConnections).set({ accessTokenCiphertext: await encryptSpotifyToken(refreshed.access_token!), refreshTokenCiphertext: await encryptSpotifyToken(refreshed.refresh_token ?? refreshToken), tokenExpiresAt: new Date(Date.now() + refreshed.expires_in! * 1000).toISOString(), updatedAt: now }).where(eq(spotifyConnections.userId, connection.userId));
-  return refreshed.access_token!;
-}
 
 function includesLostAndFound(value: string | undefined) { if (!value) return false; try { const selected = JSON.parse(value); return Array.isArray(selected) && selected.includes(PRESET_ID); } catch { return false; } }
 export class SyncInputError extends Error {}
