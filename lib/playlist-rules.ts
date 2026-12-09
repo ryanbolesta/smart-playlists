@@ -3,12 +3,14 @@ import { z } from "zod";
 export const DEFAULT_PLAYLIST_LIMIT = 30;
 export const MAX_PLAYLIST_LIMIT = 100;
 export const MAX_PLAYLIST_FILTER_VALUES = 5;
+export const MIN_RELEASE_YEAR = 1000;
+export const MAX_RELEASE_YEAR = 9999;
 
 export const playlistInterpretRequestSchema = z.object({
   prompt: z.string().trim().min(1).max(2_000),
 }).strict();
 
-const releaseYearSchema = z.number().int().min(1000).max(9999);
+const releaseYearSchema = z.number().int().min(MIN_RELEASE_YEAR).max(MAX_RELEASE_YEAR);
 
 /**
  * The data shape shared with the model. Every field is required so that it can

@@ -160,3 +160,18 @@ When this project intentionally resets its D1 database, replace the old migratio
 3. Add the next managed preset after its algorithm and Spotify data requirements are defined.
 4. Introduce a provider adapter boundary before adding Apple Music.
 5. Improve sync observability and user-facing recovery states.
+# MCP playlist capabilities
+
+The existing `POST /mcp` endpoint exposes `get_playlist_capabilities` alongside
+the scheduled sync tool. Clients discover it with `tools/list` and call it with
+`tools/call`, using `{ "name": "get_playlist_capabilities", "arguments": {} }`.
+The result includes structured capabilities and an equivalent JSON text block.
+
+This read-only tool describes artist, genre, release-year, source, and size rules
+using shared rule limits. It does not access Spotify, call OpenAI, save drafts,
+or create playlists. Sites authenticates hosted MCP requests before forwarding
+them. Draft persistence and a review-link tool are a subsequent milestone.
+
+`tests/mcp-capabilities.test.mjs` exercises discovery and calls through the route,
+including invalid arguments and consistency with the existing rule validator.
+
