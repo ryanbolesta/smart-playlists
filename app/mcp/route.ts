@@ -1,8 +1,8 @@
 import { getPlaylistCapabilities, playlistCapabilitiesTool } from "../../lib/playlist-capabilities.ts";
-import { handlePreparePlaylistDraft, preparePlaylistDraftTool } from "../../lib/playlist-draft-tool.ts";
+import { handlePreparePlaylistDraft, preparePlaylistDraftTool, handleGetPlaylistDraft, getPlaylistDraftTool, handleUpdatePlaylistDraft, updatePlaylistDraftTool } from "../../lib/playlist-draft-tool.ts";
 
 export const dynamic = "force-dynamic";
-const tools = [playlistCapabilitiesTool, preparePlaylistDraftTool, { name: "sync_recently_liked_playlists", description: "Synchronize every existing managed playlist configured in Smart Playlists.", inputSchema: { type: "object", properties: {}, additionalProperties: false } }];
+const tools = [playlistCapabilitiesTool, preparePlaylistDraftTool, getPlaylistDraftTool, updatePlaylistDraftTool, { name: "sync_recently_liked_playlists", description: "Synchronize every existing managed playlist configured in Smart Playlists.", inputSchema: { type: "object", properties: {}, additionalProperties: false } }];
 
 export async function POST(request: Request) {
   let rpc: { id?: string | number | null; method?: string; params?: { name?: string; arguments?: unknown } };
@@ -12,8 +12,14 @@ export async function POST(request: Request) {
   if (rpc.method === "server/discover") return Response.json(jsonRpcResult(id, { supportedVersions: ["2026-07-28"], capabilities: { tools: {} } }));
   if (rpc.method === "tools/list") return Response.json(jsonRpcResult(id, { tools }));
   if (rpc.method === "tools/call") {
-    if (rpc.params?.name === preparePlaylistDraftTool.name) {
-      const result = await handlePreparePlaylistDraft(request, rpc.params.arguments, async () => {
+    const draftHandlers = new Map([
+      [preparePlaylistDraftTool.name, handlePreparePlaylistDraft],
+      [getPlaylistDraftTool.name, handleGetPlaylistDraft],
+      [updatePlaylistDraftTool.name, handleUpdatePlaylistDraft],
+    ]);
+    const draftHandler = typeof rpc.params?.name === "string" ? draftHandlers.get(rpc.params.name) : undefined;
+    if (draftHandler) {
+      const result = await draftHandler(request, rpc.params?.arguments, async () => {
         const { getPlaylistDraftStore } = await import("../../lib/playlist-draft-store");
         return getPlaylistDraftStore();
       });

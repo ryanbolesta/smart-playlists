@@ -191,8 +191,8 @@ them.
 fields (`version`, `name`, `source`, `artists`, `genres`, `releaseYears`, `limit`).
 New drafts require `liked`, `new`, or `mixed`; the legacy `catalog` value is not
 accepted. The tool validates rules and reads the owner from the authenticated
-Sites request, never from arguments. It saves an immutable record in D1's
-`playlist_drafts` table and returns `draftId`, validated `rule`, `reviewUrl`, and
+Sites request, never from arguments. It saves a versioned record in D1's
+`playlist_drafts` table and returns `draftId`, validated `rule`, `revision` (initially 1), `reviewUrl`, and
 `requiresConfirmation: true`. No Spotify or OpenAI call occurs.
 
 Open the returned `/builder?draft=<id>` link while signed into the same account.
@@ -201,9 +201,9 @@ the existing editor. Missing and unowned drafts use the same unavailable message
 Anonymous visitors sign in before loading a draft, preserving the review link.
 Only the existing **Create playlist in Spotify** action creates a playlist.
 
-Each tool call creates a new draft; retries may create extra drafts. Drafts have
+Each `prepare_playlist_draft` call creates a new draft; retries may create extra drafts. Drafts have
 no expiry or cleanup workflow yet. Edits in the website are not persisted back
-to the original draft, and reopening it does not track a previous creation or
+to the saved draft. Reopening loads the latest assistant-saved rules, but does not track a previous creation or
 prevent another playlist being created after confirmation. Drafts never join
 the preset sync schedule. Migration `0006_add_playlist_drafts.sql` adds the table
 without changing existing data or migration history.
@@ -220,6 +220,36 @@ including invalid arguments and consistency with the existing rule validator.
 The other advertised tool, `sync_recently_liked_playlists`, updates both managed
 presets. Despite its historical name, it is a mutating scheduled operation, not
 a read-only connectivity check. Do not call it just to verify the plugin.
+
+### Refine a draft through conversation
+
+- `get_playlist_draft`: accepts `{ "draftId": "<UUID>" }` and returns the owner's
+  validated rules, current revision, and the existing review URL. Only saved
+  draft data is returned, never Spotify content or credentials.
+- `update_playlist_draft`: accepts `{ "draftId": "<UUID>", "expectedRevision": 1,
+  "rule": { ... } }`. Send the complete replacement rule, preserving fields the
+  user did not ask to change. The same review link is retained.
+
+First read the draft, then submit an update using the revision that was read.
+The database update matches ID, owner, and revision in one SQL statement and
+increments the revision atomically. A stale or competing update returns
+`revision_conflict` without overwriting the winner. Read again and reconcile the
+latest rules; do not simply swap in a newer revision and resend stale rules.
+Missing and other-owner drafts return the same `draft_unavailable` error.
+On `draft_update_failed`, read the draft before retrying because the write may
+have completed even if its response was lost.
+
+Migration `0007_add_playlist_draft_revision.sql` initializes existing drafts to
+revision 1 without changing their rules. A new draft also starts at revision 1.
+Website edits remain local to the form: refresh an already-open review page to
+see an assistant update, discarding any unsaved form edits. Creation uses the
+rules currently shown and confirmed, not a silent reload of the saved draft.
+Updating a draft never modifies a previously created Spotify playlist.
+
+To verify: prepare a draft, then ask "Make that 50 songs and new discoveries
+only." Confirm the assistant reads and updates the same draft, receives the
+next revision, and returns the same link. Reload that link and check the changed
+fields. Do not click Create unless you want a Spotify playlist.
 
 ### Publish and connect
 

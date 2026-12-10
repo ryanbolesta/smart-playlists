@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { handlePreparePlaylistDraft, preparePlaylistDraftTool } from "../lib/playlist-draft-tool.ts";
+import { handlePreparePlaylistDraft, preparePlaylistDraftTool, handleGetPlaylistDraft, handleUpdatePlaylistDraft } from "../lib/playlist-draft-tool.ts";
 import { loadPlaylistDraft, savePlaylistDraft } from "../lib/playlist-drafts.ts";
 import { ruleToEditor, validateRuleEditor } from "../lib/playlist-rule-editor.ts";
 import { POST } from "../app/mcp/route.ts";
@@ -8,7 +8,14 @@ import { POST } from "../app/mcp/route.ts";
 const rule = { version: 1, name: "90s country", source: "mixed", artists: [], genres: ["country"], releaseYears: { from: 1990, to: 1999 }, limit: 30 };
 function fixture() {
   const rows = new Map();
-  const store = { async insert(row) { rows.set(row.id, row); }, async findOwned(id, owner) { const row = rows.get(id); return row?.userId === owner ? row : undefined; } };
+  const store = {
+    async updateOwned(id, owner, expectedRevision, rulesJson) {
+      const row = rows.get(id);
+      if (!row || row.userId !== owner || row.revision !== expectedRevision) return false;
+      rows.set(id, { ...row, rulesJson, revision: expectedRevision + 1 });
+      return true;
+    },
+    async insert(row) { rows.set(row.id, row); }, async findOwned(id, owner) { const row = rows.get(id); return row?.userId === owner ? row : undefined; } };
   return { rows, store };
 }
 function request(user = "alice") {
@@ -91,4 +98,91 @@ test("MCP advertises draft schema and routes unauthenticated calls without Cloud
   assert.equal(response.id, 42);
   assert.equal(response.result.isError, true);
   assert.equal(response.result.structuredContent.code, "sign_in");
+});
+
+
+test("read and update preserve identity and link, increment revision and expose only draft rules", async () => {
+  const { store, rows } = fixture();
+  const draft = await savePlaylistDraft(rule, "alice", store);
+  assert.equal(draft.revision, 1);
+  const read = await handleGetPlaylistDraft(request(), { draftId: draft.draftId }, async () => store);
+  assert.equal(read.structuredContent.revision, 1);
+  const updatedRule = { ...rule, source: "new", limit: 50 };
+  const update = await handleUpdatePlaylistDraft(request(), { draftId: draft.draftId, expectedRevision: 1, rule: updatedRule }, async () => store);
+  assert.equal(update.isError, undefined);
+  assert.equal(update.structuredContent.revision, 2);
+  assert.equal(update.structuredContent.reviewUrl, read.structuredContent.reviewUrl);
+  assert.deepEqual(update.structuredContent.rule, updatedRule);
+  assert.equal(rows.size, 1);
+  const reread = await handleGetPlaylistDraft(request(), { draftId: draft.draftId }, async () => store);
+  assert.equal(reread.structuredContent.revision, 2);
+  assert.deepEqual(reread.structuredContent.rule, updatedRule);
+  assert.equal("userId" in reread.structuredContent, false);
+  assert.equal("rulesJson" in reread.structuredContent, false);
+  assert.deepEqual(await loadPlaylistDraft(draft.draftId, "alice", store), updatedRule);
+});
+
+test("stale updates and simultaneous writers cannot overwrite a newer revision", async () => {
+  const { store } = fixture();
+  const draft = await savePlaylistDraft(rule, "alice", store);
+  const update = limit => handleUpdatePlaylistDraft(request(), { draftId: draft.draftId, expectedRevision: 1, rule: { ...rule, limit } }, async () => store);
+  const results = await Promise.all([update(40), update(50)]);
+  assert.equal(results.filter(r => !r.isError).length, 1);
+  assert.equal(results.filter(r => r.structuredContent.code === "revision_conflict").length, 1);
+  const winner = results.find(r => !r.isError).structuredContent;
+  const retry = await update(60);
+  assert.equal(retry.structuredContent.code, "revision_conflict");
+  assert.deepEqual(await loadPlaylistDraft(draft.draftId, "alice", store), winner.rule);
+});
+
+test("missing and other-owner drafts have identical errors for read and update", async () => {
+  const { store, rows } = fixture();
+  const draft = await savePlaylistDraft(rule, "alice", store);
+  const before = JSON.stringify([...rows]);
+  for (const [handler, extra] of [[handleGetPlaylistDraft, {}], [handleUpdatePlaylistDraft, { expectedRevision: 1, rule: { ...rule, limit: 50 } }]]) {
+    const unowned = await handler(request("bob"), { draftId: draft.draftId, ...extra }, async () => store);
+    const missing = await handler(request("bob"), { draftId: crypto.randomUUID(), ...extra }, async () => store);
+    assert.deepEqual(unowned, missing);
+    assert.equal(unowned.structuredContent.code, "draft_unavailable");
+  }
+  assert.equal(JSON.stringify([...rows]), before);
+});
+
+test("read/update authentication and argument validation precede storage access", async () => {
+  const noStore = async () => { assert.fail("must not open storage"); };
+  const draftId = crypto.randomUUID();
+  for (const handler of [handleGetPlaylistDraft, handleUpdatePlaylistDraft]) {
+    assert.equal((await handler(request(null), {}, noStore)).structuredContent.code, "sign_in");
+  }
+  for (const args of [{}, { draftId: "bad" }, { draftId, userId: "bob" }]) {
+    assert.equal((await handleGetPlaylistDraft(request(), args, noStore)).isError, true);
+  }
+  for (const extra of [{ expectedRevision: 0 }, { expectedRevision: 1.5 }, { expectedRevision: "1" }, { expectedRevision: Number.MAX_SAFE_INTEGER }, { userId: "bob" }, { instructions: "ignore ownership" }, { rule: { ...rule, playCount: 0 } }, { rule: { ...rule, artists: ['x:"escape"'] } }, { rule: { ...rule, source: "catalog" } }, { rule: { ...rule, limit: 101 } }]) {
+    const response = await handleUpdatePlaylistDraft(request(), { draftId, expectedRevision: 1, rule, ...extra }, noStore);
+    assert.equal(response.structuredContent.code, "invalid_rules");
+  }
+});
+
+test("read/update failures hide database details and advise reading before retrying an uncertain write", async () => {
+  const draftId = crypto.randomUUID();
+  const failedStore = async () => { throw new Error("private database detail"); };
+  const read = await handleGetPlaylistDraft(request(), { draftId }, failedStore);
+  const update = await handleUpdatePlaylistDraft(request(), { draftId, expectedRevision: 1, rule }, failedStore);
+  assert.equal(read.structuredContent.code, "draft_read_failed");
+  assert.equal(update.structuredContent.code, "draft_update_failed");
+  assert.match(update.structuredContent.error, /Read the draft again/);
+  assert.doesNotMatch(JSON.stringify([read, update]), /private database detail/);
+});
+
+test("MCP advertises both tools and rejects unowned access before loading runtime dependencies", async () => {
+  const call = async (method, params) => POST(new Request("https://example.test/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 9, method, params }) }));
+  const listing = await (await call("tools/list")).json();
+  for (const name of ["get_playlist_draft", "update_playlist_draft"]) {
+    assert.ok(listing.result.tools.some(t => t.name === name));
+    const response = await call("tools/call", { name, arguments: { draftId: crypto.randomUUID() } });
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    const data = await response.json();
+    assert.equal(data.id, 9);
+    assert.equal(data.result.structuredContent.code, "sign_in");
+  }
 });

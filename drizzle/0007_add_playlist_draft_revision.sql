@@ -1,0 +1,1 @@
+ALTER TABLE `playlist_drafts` ADD `revision` integer DEFAULT 1 NOT NULL;

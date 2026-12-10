@@ -1,7 +1,8 @@
 import { integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
-/** Immutable rule drafts; these are not registered for scheduled syncing. */
+/** Versioned rule drafts; these are not registered for scheduled syncing. */
 export const playlistDrafts = sqliteTable("playlist_drafts", {
+  revision: integer("revision").notNull().default(1),
   id: text("id").primaryKey(),
   userId: text("user_id").notNull(),
   rulesJson: text("rules_json").notNull(),
