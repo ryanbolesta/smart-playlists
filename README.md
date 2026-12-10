@@ -160,7 +160,22 @@ When this project intentionally resets its D1 database, replace the old migratio
 3. Add the next managed preset after its algorithm and Spotify data requirements are defined.
 4. Introduce a provider adapter boundary before adding Apple Music.
 5. Improve sync observability and user-facing recovery states.
-# MCP playlist capabilities
+## MCP plugin
+
+Smart Playlists exposes its tools through a private, Sites-managed plugin. The
+repository contains the server implementation; Sites manages plugin registration,
+hosting, connection authentication, installation, and access permissions. There
+is no separate plugin package to install from this repository.
+
+| Repository file | Responsibility |
+| --- | --- |
+| `app/mcp/route.ts` | MCP discovery, tool listing, and call routing |
+| `lib/playlist-capabilities.ts` | Read-only tool definition and capabilities response |
+| `lib/playlist-rules.ts` | Shared executable rules and limits |
+| `tests/mcp-capabilities.test.mjs` | Discovery, execution, and invalid-input tests |
+| `.openai/hosting.json` | Site identity and the `mcp` capability declaration |
+
+### Available tools
 
 The existing `POST /mcp` endpoint exposes `get_playlist_capabilities` alongside
 the scheduled sync tool. Clients discover it with `tools/list` and call it with
@@ -175,3 +190,63 @@ them. Draft persistence and a review-link tool are a subsequent milestone.
 `tests/mcp-capabilities.test.mjs` exercises discovery and calls through the route,
 including invalid arguments and consistency with the existing rule validator.
 
+The other advertised tool, `sync_recently_liked_playlists`, updates both managed
+presets. Despite its historical name, it is a mutating scheduled operation, not
+a read-only connectivity check. Do not call it just to verify the plugin.
+
+### Publish and connect
+
+1. Run `npm test`, `npx tsc --noEmit --incremental false`, and the production build
+   with the supported Node version. Commit the source changes.
+2. Use the Sites publishing workflow for this existing Site. Preserve its
+   `project_id`, access policy, and `"capabilities": ["mcp"]` declaration.
+   Publishing includes synchronizing source, packaging the matching build, and
+   deploying it; a push to GitHub alone does not deploy or refresh the plugin.
+3. Confirm that the deployment succeeded. When an MCP-enabled Site is published,
+   Sites provisions its private plugin or refreshes the existing plugin's tools
+   by fetching the endpoint's tool list.
+4. In ChatGPT or Codex, open **Plugins → Personal → Created by you → Smart
+   Playlists** and install or connect it if needed. Reuse the Sites-provisioned
+   plugin rather than creating a duplicate integration or local MCP configuration.
+
+The checked-in Site ID belongs to this deployment. Cloning the repository does
+not grant access to that Site, its credentials, or its plugin. An independent
+deployment needs its own registered Site identity, runtime configuration, and
+publication through Sites.
+
+### Verify an actual assistant call
+
+With the plugin enabled, ask:
+
+> Call Smart Playlists' `get_playlist_capabilities` tool and explain what playlist
+> rules it supports. Do not run any sync tools.
+
+Confirm an actual tool-call activity appears, not just a prose answer. The tool
+should receive `{}` and return supported filters, `liked`/`new`/`mixed` sources,
+a maximum of 100 songs, and limitations such as no exact play counts. Its response
+includes `structuredContent` and an equivalent JSON text content block. It must
+not create a playlist, save a draft, or access Spotify.
+
+This checks the complete assistant-to-hosted-server path. The local endpoint
+tests verify protocol behavior but do not establish that the installed plugin
+has refreshed or that hosted authentication works.
+
+If only the old sync tool appears, try a new chat with the plugin enabled. If the
+capabilities tool is still missing, confirm the correct Site's deployment succeeded
+and the plugin is connected. The Sites `get_site` operation with
+`include_mcp_connection: true` can report the provisioned plugin ID and connection
+details; use those returned values rather than guessing an MCP URL. For a failed
+call, record the tool name and sanitized error to distinguish a connection failure
+from an application error. Never substitute the sync tool as a smoke test.
+
+### Authentication and secrets
+
+Sites authenticates hosted MCP requests and checks Site access before forwarding
+them. The capabilities tool returns only application definitions and needs no
+Spotify credentials. Future user-specific tools must additionally enforce draft
+ownership using the trusted caller identity supplied by Sites.
+
+Keep Spotify credentials, OpenAI keys, repository access tokens, and connection
+tokens out of Git, documentation, and tool responses. Configure runtime secrets
+through the supported secret-management workflow. Do not return Spotify track
+metadata, liked-song lists, or listening history to an AI client.
