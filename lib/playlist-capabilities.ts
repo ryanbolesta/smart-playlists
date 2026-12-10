@@ -32,10 +32,10 @@ export function getPlaylistCapabilities() {
     size: { min: 1, max: MAX_PLAYLIST_LIMIT, default: DEFAULT_PLAYLIST_LIMIT, description: "Requested maximum, not a guarantee of enough matching tracks." },
     unsupported: ["lifetime_listening_history", "exact_play_count", "audio_features", "mood_or_similarity", "automatic_sync", "date_liked", "vocalist_credits"],
     workflow: {
-      draftSavingAvailable: false,
+      draftSavingAvailable: true,
       reviewRequired: true,
       automaticSync: false,
-      description: "Use the website builder to review rules and explicitly confirm one-time playlist creation. MCP draft saving is not implemented yet.",
+      description: "Call prepare_playlist_draft with a rule object to save a draft and receive an owner-only review link. Use the website to review or edit the rules and explicitly confirm one-time playlist creation.",
     },
   };
 }

@@ -2,17 +2,17 @@
 
 import { Check, LoaderCircle, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { playlistInterpretationSchema, MAX_PLAYLIST_LIMIT, type PlaylistInterpretation } from "../lib/playlist-rules";
+import { playlistInterpretationSchema, MAX_PLAYLIST_LIMIT, type PlaylistInterpretation, type PlaylistRule } from "../lib/playlist-rules";
 import { ruleToEditor, validateRuleEditor, type PlaylistRuleEditor } from "../lib/playlist-rule-editor";
 
 const examples = ["30 country songs from the 90s", "Songs by Radiohead or Blur", "Jazz released between 1960 and 1970"];
 const inputClass = "mt-2 w-full rounded-md border border-[#8b9d83] bg-white px-3 py-2.5 text-base text-[#1d3519] shadow-[inset_0_1px_3px_rgba(0,0,0,.12)] focus:outline-none focus:ring-2 focus:ring-[#629b36] disabled:opacity-60";
 const buttonClass = "inline-flex items-center justify-center gap-2 rounded-full border border-[#4e8e20] bg-[linear-gradient(#bcf18d,#83c940_46%,#518329)] px-5 py-3 text-base font-semibold text-[#18320f] shadow-[inset_0_1px_rgba(255,255,255,.9),0_2px_4px_rgba(0,0,0,.2)] hover:brightness-105 focus:outline-none focus:ring-2 focus:ring-[#437726] focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60";
 
-export function PlaylistBuilder() {
+export function PlaylistBuilder({ initialRule, draftId }: { initialRule?: PlaylistRule; draftId?: string }) {
   const [prompt, setPrompt] = useState("");
-  const [interpretation, setInterpretation] = useState<PlaylistInterpretation["result"] | null>(null);
-  const [editor, setEditor] = useState<PlaylistRuleEditor | null>(null);
+  const [interpretation, setInterpretation] = useState<PlaylistInterpretation["result"] | null>(() => initialRule ? { status: "ready", rule: initialRule } : null);
+  const [editor, setEditor] = useState<PlaylistRuleEditor | null>(() => initialRule ? ruleToEditor(initialRule) : null);
   const [created, setCreated] = useState<{ playlistUrl: string; trackCount: number } | null>(null);
   const [creating, setCreating] = useState(false);
   const [creationBlocked, setCreationBlocked] = useState(false);
@@ -136,6 +136,7 @@ export function PlaylistBuilder() {
   return <section aria-labelledby="builder-title" className="rounded-lg border border-[#a7b695] bg-[linear-gradient(#fbfff4,#e1edd7)] p-5 text-[#1d3519] shadow-[inset_0_1px_white,0_3px_8px_rgba(0,0,0,.2)] sm:p-6">
     <div className="flex items-center gap-2"><Sparkles size={21} className="text-[#4e8e20]" aria-hidden="true" /><h2 id="builder-title" className="text-2xl font-semibold tracking-tight">Discover something new</h2></div>
     <p className="mt-2 text-base leading-6 text-[#465b40]">Describe artists, genres, or release years. Review the rules before anything is created.</p>
+    {initialRule && <p role="status" className="mt-4 rounded-md border border-[#89a371] bg-[#eff9e7] p-3 text-base">Your assistant’s draft is ready to review below. Nothing has been created in Spotify. Edits apply to this creation; reopening the link restores the original draft.</p>}
     <form onSubmit={review} className="mt-5" aria-busy={working}><fieldset disabled={creating}>
       <label htmlFor="playlist-description" className="text-base font-semibold">What would you like to hear?</label>
       <textarea id="playlist-description" className={inputClass} rows={3} maxLength={2000} required value={prompt} disabled={working} onChange={(event) => changePrompt(event.target.value)} placeholder="Give me 30 country songs from the 90s." aria-describedby="builder-privacy" />
@@ -143,7 +144,7 @@ export function PlaylistBuilder() {
       <p id="builder-privacy" className="mt-3 text-sm leading-5 text-[#536853]">Only your description is sent for interpretation. Your Spotify library and listening history aren’t shared.</p>
       <button type="submit" disabled={working || !prompt.trim()} className={`${buttonClass} mt-5 w-full sm:w-auto`}>{working && <LoaderCircle size={18} className="animate-spin" aria-hidden="true" />}{working ? "Interpreting your description…" : "Review playlist"}</button>
       {error && <p className="mt-4 text-base leading-6 text-[#8a291e]" role="alert">{error}</p>}
-      {needsSignIn && <a href="/signin-with-chatgpt?return_to=%2Fbuilder" target="_top" className="mt-3 inline-block text-base font-semibold text-[#36542a] underline underline-offset-4">Sign in to continue</a>}
+      {needsSignIn && <a href={`/signin-with-chatgpt?return_to=${encodeURIComponent(draftId ? `/builder?draft=${encodeURIComponent(draftId)}` : "/builder")}`} target="_top" className="mt-3 inline-block text-base font-semibold text-[#36542a] underline underline-offset-4">Sign in to continue</a>}
     </fieldset></form>
 
     {interpretation && <div className="mt-6 border-t border-[#a7b695] pt-5" aria-live="polite">

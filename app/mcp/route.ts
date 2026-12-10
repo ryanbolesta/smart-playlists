@@ -1,7 +1,8 @@
 import { getPlaylistCapabilities, playlistCapabilitiesTool } from "../../lib/playlist-capabilities.ts";
+import { handlePreparePlaylistDraft, preparePlaylistDraftTool } from "../../lib/playlist-draft-tool.ts";
 
 export const dynamic = "force-dynamic";
-const tools = [playlistCapabilitiesTool, { name: "sync_recently_liked_playlists", description: "Synchronize every existing managed playlist configured in Smart Playlists.", inputSchema: { type: "object", properties: {}, additionalProperties: false } }];
+const tools = [playlistCapabilitiesTool, preparePlaylistDraftTool, { name: "sync_recently_liked_playlists", description: "Synchronize every existing managed playlist configured in Smart Playlists.", inputSchema: { type: "object", properties: {}, additionalProperties: false } }];
 
 export async function POST(request: Request) {
   let rpc: { id?: string | number | null; method?: string; params?: { name?: string; arguments?: unknown } };
@@ -11,6 +12,13 @@ export async function POST(request: Request) {
   if (rpc.method === "server/discover") return Response.json(jsonRpcResult(id, { supportedVersions: ["2026-07-28"], capabilities: { tools: {} } }));
   if (rpc.method === "tools/list") return Response.json(jsonRpcResult(id, { tools }));
   if (rpc.method === "tools/call") {
+    if (rpc.params?.name === preparePlaylistDraftTool.name) {
+      const result = await handlePreparePlaylistDraft(request, rpc.params.arguments, async () => {
+        const { getPlaylistDraftStore } = await import("../../lib/playlist-draft-store");
+        return getPlaylistDraftStore();
+      });
+      return Response.json(jsonRpcResult(id, result), { headers: { "Cache-Control": "no-store" } });
+    }
     if (rpc.params?.name === playlistCapabilitiesTool.name) {
       const args = rpc.params.arguments;
       if (args !== undefined && (args === null || typeof args !== "object" || Array.isArray(args) || Object.keys(args).length > 0)) {

@@ -1,5 +1,13 @@
 import { integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
+/** Immutable rule drafts; these are not registered for scheduled syncing. */
+export const playlistDrafts = sqliteTable("playlist_drafts", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  rulesJson: text("rules_json").notNull(),
+  createdAt: text("created_at").notNull(),
+});
+
 /**
  * One Spotify authorization per Smart Playlists user. Tokens are encrypted
  * before they reach D1; only server code ever decrypts them.

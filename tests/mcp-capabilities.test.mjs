@@ -30,7 +30,7 @@ test("capabilities are callable without Spotify credentials and agree with execu
   for (const source of Object.keys(capabilities.sources)) {
     assert.ok(playlistRuleSchema.safeParse({ version: capabilities.ruleVersion, name: "90s country", artists: [], genres: ["country"], releaseYears: { from: 1990, to: 1999 }, source, limit: capabilities.size.max }).success);
   }
-  assert.equal(capabilities.workflow.draftSavingAvailable, false);
+  assert.equal(capabilities.workflow.draftSavingAvailable, true);
   assert.equal(capabilities.workflow.automaticSync, false);
   assert.match(capabilities.sources.new, /does not mean never listened/);
   assert.ok(capabilities.unsupported.includes("exact_play_count"));
@@ -46,7 +46,7 @@ test("capabilities accepts omitted arguments and rejects unexpected or hostile i
 });
 
 test("unknown tools and malformed requests return protocol errors", async () => {
-  assert.equal((await rpc("tools/call", { name: "prepare_playlist_draft" })).error.code, -32601);
+  assert.equal((await rpc("tools/call", { name: "unknown_tool" })).error.code, -32601);
   for (const [body, code] of [["{", -32700], ["null", -32600], ["[]", -32600]]) {
     const result = await POST(new Request("https://example.test/mcp", { method: "POST", body }));
     assert.equal((await result.json()).error.code, code);

@@ -185,7 +185,34 @@ The result includes structured capabilities and an equivalent JSON text block.
 This read-only tool describes artist, genre, release-year, source, and size rules
 using shared rule limits. It does not access Spotify, call OpenAI, save drafts,
 or create playlists. Sites authenticates hosted MCP requests before forwarding
-them. Draft persistence and a review-link tool are a subsequent milestone.
+them.
+
+`prepare_playlist_draft` accepts `{ "rule": { ... } }`, using the existing rule
+fields (`version`, `name`, `source`, `artists`, `genres`, `releaseYears`, `limit`).
+New drafts require `liked`, `new`, or `mixed`; the legacy `catalog` value is not
+accepted. The tool validates rules and reads the owner from the authenticated
+Sites request, never from arguments. It saves an immutable record in D1's
+`playlist_drafts` table and returns `draftId`, validated `rule`, `reviewUrl`, and
+`requiresConfirmation: true`. No Spotify or OpenAI call occurs.
+
+Open the returned `/builder?draft=<id>` link while signed into the same account.
+The server checks both draft ID and owner, revalidates stored rules, and fills
+the existing editor. Missing and unowned drafts use the same unavailable message.
+Anonymous visitors sign in before loading a draft, preserving the review link.
+Only the existing **Create playlist in Spotify** action creates a playlist.
+
+Each tool call creates a new draft; retries may create extra drafts. Drafts have
+no expiry or cleanup workflow yet. Edits in the website are not persisted back
+to the original draft, and reopening it does not track a previous creation or
+prevent another playlist being created after confirmation. Drafts never join
+the preset sync schedule. Migration `0006_add_playlist_drafts.sql` adds the table
+without changing existing data or migration history.
+
+`tests/playlist-drafts.test.mjs` covers authenticated saving, invalid and hostile
+inputs, ownership isolation, stored-rule validation, sanitized failures, and the
+handoff into the editable form. To verify live drafting, ask the assistant to
+prepare a 30-song mixed-source 1990–1999 country draft, open its review link,
+and check the fields. Stop before confirming unless you want a Spotify playlist.
 
 `tests/mcp-capabilities.test.mjs` exercises discovery and calls through the route,
 including invalid arguments and consistency with the existing rule validator.
@@ -243,8 +270,8 @@ from an application error. Never substitute the sync tool as a smoke test.
 
 Sites authenticates hosted MCP requests and checks Site access before forwarding
 them. The capabilities tool returns only application definitions and needs no
-Spotify credentials. Future user-specific tools must additionally enforce draft
-ownership using the trusted caller identity supplied by Sites.
+Spotify credentials. The drafting tool and review page enforce draft ownership
+using the trusted caller identity supplied by Sites.
 
 Keep Spotify credentials, OpenAI keys, repository access tokens, and connection
 tokens out of Git, documentation, and tool responses. Configure runtime secrets
